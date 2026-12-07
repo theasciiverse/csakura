@@ -1,3 +1,4 @@
+# Asciiverse release workflow (tag v*-av.N or run by hand with a tag)
 # Builds csakura for the Asciiverse catalog: one archive per target,
 # csakura-<target>.tar.gz (.zip on Windows), plus SHA256SUMS, attached to a
 # GitHub release (hub/catalog/SCHEMA.md, release.source = "github"). Runs on
