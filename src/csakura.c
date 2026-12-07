@@ -1519,9 +1519,11 @@ static void draw_hd(void)
             /* An empty pixel stays the terminal's own background, so a
              * transparent terminal still shows through round the tree. */
             short pair = top ? hd_pair(top, bot) : hd_pair(bot, 0);
-            attron(COLOR_PAIR(pair));
+            /* Detail pairs run past 255, more than COLOR_PAIR() can carry in
+             * an attribute, so the pair is set on its own. */
+            attr_set(A_NORMAL, pair, NULL);
             mvaddstr(y, x, top ? "▀" : "▄");
-            attroff(COLOR_PAIR(pair));
+            attr_set(A_NORMAL, 0, NULL);
         }
     }
 }
@@ -1812,6 +1814,9 @@ int main(int argc, char **argv)
 
     signal(SIGINT, on_signal);
     signal(SIGTERM, on_signal);
+#ifdef SIGHUP
+    signal(SIGHUP, on_signal);   /* the terminal closed: put it back and go */
+#endif
 
     initscr();
     noecho();
@@ -1819,6 +1824,9 @@ int main(int argc, char **argv)
     curs_set(0);
     keypad(stdscr, TRUE);
     nodelay(stdscr, TRUE);
+#ifdef NCURSES_VERSION
+    set_escdelay(25);   /* Esc quits at once, not after ncurses' second */
+#endif
 
     if (has_colors())
         init_colors();
@@ -1828,7 +1836,8 @@ int main(int argc, char **argv)
 
     while (running) {
         int ch = getch();
-        if (ch == 'q' || ch == 'Q' || ch == 27)
+        /* 3 is Ctrl+C where it arrives as a key (Windows consoles) */
+        if (ch == 'q' || ch == 'Q' || ch == 27 || ch == 3)
             break;
         switch (ch) {
         case 'r': case 'R':
