@@ -1,3 +1,14 @@
+> **Play it with Asciiverse.** With [av](https://asciiverse.sh), the Asciiverse
+> client:
+>
+> ```
+> av install csakura
+> av play csakura
+> ```
+>
+> av opens it in detail mode with a different cherry each time. The
+> original README follows.
+
 # csakura 3.0 🌸
 
 [![clones](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Frealstrawhat%2Fcsakura%2Ftraffic-data%2Ftraffic.json&query=%24.clones.total&label=clones&color=f76fae&style=flat-square)](#clone-tracking)

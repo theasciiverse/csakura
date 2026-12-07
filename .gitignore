@@ -4,3 +4,6 @@ csakura
 src/csakura
 pkg/
 src/csakura-git/
+out/
+stage/
+dist/

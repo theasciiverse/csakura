@@ -1,0 +1,171 @@
+# Builds csakura for the Asciiverse catalog: one archive per target,
+# csakura-<target>.tar.gz (.zip on Windows), plus SHA256SUMS, attached to a
+# GitHub release (hub/catalog/SCHEMA.md, release.source = "github"). Runs on
+# a pushed tag of ours (v<version>-av.<n>; upstream's own v3.0.0 style tags
+# do not match), or by hand for an existing tag.
+#
+# Linux builds run in Alpine and link ncursesw statically, so the binaries
+# carry the -musl triple av looks for first and need no libncurses on the
+# player's machine. macOS links ncurses 6.5 statically, built here with
+# extended colours (the system's 5.7 carries only 256 colour pairs, detail
+# mode needs about 400) and reading the system's /usr/share/terminfo.
+# Windows is cross-built with MinGW against wide PDCursesMod (wincon), whose
+# 64-bit chtypes carry those pairs too. Each job has a time limit, and the
+# release publishes whatever built.
+
+name: release
+
+on:
+  push:
+    tags: ["*-av.*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "existing tag to build and release"
+        required: true
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+  NCURSES_VERSION: "6.5"
+  NCURSES_SHA256: 136d91bc269a9a5785e5f9e980bc76ab57428f604ce3e5a5a90cebc767971cc6
+  PDCURSESMOD_VERSION: "4.5.4"
+  PDCURSESMOD_SHA256: d5efc7f2b7107abe382bdf8bac0a9bfd8e716facbca2bb9cf12dfeb8e1122c4b
+
+permissions:
+  contents: write
+
+jobs:
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-musl, runner: ubuntu-24.04 }
+          - { target: aarch64-unknown-linux-musl, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Build and package
+        run: |
+          docker run --rm -v "$PWD":/src -w /src alpine:3.22 sh -c '
+            apk add --no-cache build-base ncurses-dev ncurses-static &&
+            LIBS=-lncursesw LDFLAGS="-static -s" asciiverse/build.sh &&
+            out/csakura -v &&
+            asciiverse/package.sh ${{ matrix.target }}'
+          file out/csakura
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: dist/*
+
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-apple-darwin, runner: macos-15-intel }
+          - { target: aarch64-apple-darwin, runner: macos-15 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: ncurses, static, extended colours
+        run: |
+          curl -sfLO --retry 8 --retry-delay 15 --retry-all-errors \
+            "https://ftp.gnu.org/gnu/ncurses/ncurses-$NCURSES_VERSION.tar.gz"
+          echo "$NCURSES_SHA256  ncurses-$NCURSES_VERSION.tar.gz" | shasum -a 256 -c
+          tar -xzf "ncurses-$NCURSES_VERSION.tar.gz" -C "$RUNNER_TEMP"
+          rm "ncurses-$NCURSES_VERSION.tar.gz"
+          cd "$RUNNER_TEMP/ncurses-$NCURSES_VERSION"
+          ./configure CFLAGS=-O2 \
+            --prefix="$RUNNER_TEMP/ncurses" --enable-widec --enable-overwrite \
+            --without-shared --without-debug --without-cxx --without-cxx-binding \
+            --without-ada --without-progs --without-tests --without-manpages \
+            --disable-db-install --disable-mixed-case \
+            --with-default-terminfo-dir=/usr/share/terminfo \
+            --with-terminfo-dirs=/usr/share/terminfo
+          make -j3
+          make install
+
+      - name: Build and package
+        run: |
+          nc="$RUNNER_TEMP/ncurses"
+          CFLAGS="-O2 -I$nc/include" LIBS="$nc/lib/libncursesw.a" asciiverse/build.sh
+          strip out/csakura
+          file out/csakura
+          out/csakura -v
+          asciiverse/package.sh ${{ matrix.target }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: dist/*
+
+  windows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      TARGET: x86_64-pc-windows-gnu
+      CROSS: x86_64-w64-mingw32
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Build PDCursesMod
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gcc-mingw-w64-x86-64 zip
+          curl -sfL --retry 8 --retry-delay 15 --retry-all-errors -o pdc.tar.gz \
+            "https://github.com/Bill-Gray/PDCursesMod/archive/refs/tags/v$PDCURSESMOD_VERSION.tar.gz"
+          echo "$PDCURSESMOD_SHA256  pdc.tar.gz" | sha256sum -c
+          tar -xzf pdc.tar.gz -C "$RUNNER_TEMP" && rm pdc.tar.gz
+          make -C "$RUNNER_TEMP/PDCursesMod-$PDCURSESMOD_VERSION/wincon" _w64=Y WIDE=Y UTF8=Y \
+            CC=$CROSS-gcc AR=$CROSS-ar pdcurses.a
+
+      - name: Build and package
+        run: |
+          pdc="$RUNNER_TEMP/PDCursesMod-$PDCURSESMOD_VERSION"
+          CC=$CROSS-gcc CFLAGS="-O2 -Iasciiverse/win32 -I$pdc -DPDC_WIDE -DPDC_FORCE_UTF8" \
+            LIBS="$pdc/wincon/pdcurses.a -lwinmm" LDFLAGS="-static -s" EXE=.exe asciiverse/build.sh
+          file out/csakura.exe
+          asciiverse/package.sh $TARGET
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.TARGET }}
+          path: dist/*
+
+  release:
+    needs: [linux, macos, windows]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum * > SHA256SUMS && cat SHA256SUMS
+
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+            || gh release create "$TAG" -R "$GITHUB_REPOSITORY" --title "csakura $TAG" \
+                 --notes "csakura ${TAG%%-av.*} from github.com/realstrawhat/csakura, Kodi Alex's cherry tree in blossom, built for the Asciiverse catalog. Changes from upstream: see PATCHES.md."
+          gh release upload "$TAG" dist/* -R "$GITHUB_REPOSITORY" --clobber
+          gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --draft=false --latest
