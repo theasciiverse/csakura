@@ -82,3 +82,11 @@ or a weeping cherry, instead of always the yoshino.
   and back to 100x30 with r, d and s at each size: clean.
 - About 2% of one core at 200x60 in detail mode, 20 fps.
 - macOS and Windows: built by the release workflow, not run here.
+
+## Windows ARM64
+
+- v3.0.0+20261012-av.2 adds a native Windows ARM64 build (aarch64-pc-windows-gnu),
+  cross-built like the x64 one, with llvm-mingw 20261202 (pinned by
+  sha256) in place of apt's MinGW-w64; no source change.
+- macOS archives in v3.0.0+20261012-av.2 are carried over unchanged from v3.0.0+20261012-av.1 (Mac
+  runners oversubscribed; no Mac-side change).
